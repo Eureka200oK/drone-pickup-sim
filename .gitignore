@@ -1,0 +1,11 @@
+build/
+install/
+log/
+src/px4_msgs/
+__pycache__/
+*.pyc
+*.egg-info/
+*.bag
+*.db3
+*.mcap
+rosbag2_*/
