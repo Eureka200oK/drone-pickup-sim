@@ -204,8 +204,15 @@ class OffboardCommander(Node):
         if self.land_requested and not self.offboard:
             return
 
-        # Move setpoint gradually towards the current mission goal.
-        if self.goal is not None and not self.land_requested:
+        # Until Offboard is actually active, follow the vehicle. Engaging
+        # Offboard (e.g. from the RC switch) then starts from where the
+        # vehicle is, instead of jumping to a setpoint that ran ahead.
+        if not self.offboard and not self.land_requested:
+            self.setpoint = self.position.copy()
+
+        # Move setpoint gradually towards the current mission goal
+        # (only while Offboard is active).
+        elif self.goal is not None and not self.land_requested:
 
             delta = self.goal - self.setpoint
             distance = float(np.linalg.norm(delta))

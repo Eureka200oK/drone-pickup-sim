@@ -28,6 +28,15 @@ class TargetLocalizer(Node):
         self.declare_parameter('cam_yaw_deg', CONFIG.CAMERA_YAW_DEG)
         self.declare_parameter('cam_tilt_deg', CONFIG.CAMERA_TILT_DEG)
         self.declare_parameter('max_pose_age_s', CONFIG.MAX_POSE_AGE_S)
+        # Camera optical centre relative to the PX4 body origin (FRD:
+        # forward, right, down). Must match camera_tf_broadcaster; the
+        # simulation config has no entry, so it keeps 0.10 m above body.
+        self.declare_parameter(
+            'cam_offset_body_m',
+            [float(v) for v in getattr(
+                CONFIG, 'CAMERA_TRANSLATION_BODY_M', [0.0, 0.0, -0.10]
+            )]
+        )
 
         px4_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -102,13 +111,19 @@ class TargetLocalizer(Node):
                        [-math.sin(tilt), 0, math.cos(tilt)]])
         ray_ned = self.R_nb @ (Ry @ (Rz @ ray))
 
+        # The ray starts at the camera, not at the flight controller.
+        cam_offset = np.array(
+            self.get_parameter('cam_offset_body_m').value, dtype=float
+        )
+        origin = self.pos + self.R_nb @ cam_offset
+
         top_down = -self.get_parameter('cube_height_m').value  # top face, NED down (ground = 0)
         if ray_ned[2] <= 1e-6:
             return                                           # ray never reaches the ground
-        t = (top_down - self.pos[2]) / ray_ned[2]
+        t = (top_down - origin[2]) / ray_ned[2]
         if t <= 0:
             return
-        target = self.pos + t * ray_ned
+        target = origin + t * ray_ned
 
         out = PointStamped()
         out.header.stamp = self.get_clock().now().to_msg()
@@ -116,7 +131,7 @@ class TargetLocalizer(Node):
         out.point.x, out.point.y, out.point.z = float(target[0]), float(target[1]), float(target[2])
         self.pub.publish(out)
 
-        depth_alt = top_down - self.pos[2]                   # from the drone's own height
+        depth_alt = top_down - origin[2]                     # from the camera's height
         depth_size = fx * self.get_parameter('cube_size_m').value / max(size_px, 1.0)
         self.get_logger().info(
             f'target N={target[0]:.2f} E={target[1]:.2f} D={target[2]:.2f} | '

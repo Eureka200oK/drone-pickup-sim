@@ -19,7 +19,6 @@ def generate_launch_description():
     drop_height = LaunchConfiguration('drop_height_m')
     use_magnet_feedback = LaunchConfiguration('use_magnet_feedback')
     sim_report_attached = LaunchConfiguration('sim_report_attached')
-    use_px4_actuator = LaunchConfiguration('use_px4_actuator')
 
     return LaunchDescription([
 
@@ -64,12 +63,6 @@ def generate_launch_description():
         # Simulation only: magnet node fakes the IR "attached" signal.
         DeclareLaunchArgument(
             'sim_report_attached',
-            default_value='false'
-        ),
-
-        # Hardware: drive the relay from a Cube AUX output.
-        DeclareLaunchArgument(
-            'use_px4_actuator',
             default_value='false'
         ),
 
@@ -167,8 +160,7 @@ def generate_launch_description():
             condition=IfCondition(enable_navigation)
         ),
 
-        # Magnet: logs ON/OFF in simulation. For hardware, add
-        # parameters use_px4_actuator:=true (see magnet_controller.py).
+        # Magnet: logs ON/OFF in simulation (hardware uses hardware.launch.py).
         TimerAction(
             period=6.5,
             actions=[
@@ -177,10 +169,6 @@ def generate_launch_description():
                     executable='magnet_controller',
                     output='screen',
                     parameters=[{
-                        'use_px4_actuator': ParameterValue(
-                            use_px4_actuator,
-                            value_type=bool
-                        ),
                         'sim_report_attached': ParameterValue(
                             sim_report_attached,
                             value_type=bool

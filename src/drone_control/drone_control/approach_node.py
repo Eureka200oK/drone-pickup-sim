@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import rclpy
 
@@ -25,6 +27,15 @@ class ApproachNode(Node):
     step at a time (re-aligning after every step), and report READY once
     the pickup height is reached and aligned. READY is latched until the
     node is disabled.
+
+    Magnet offset: with `magnet_offset_body_m` set (FRD, from the flight
+    controller), the MAGNET is aligned over the target instead of the
+    drone's centre, using the current heading.
+
+    Blind descent: with `blind_height_m` > 0, once the next descent step
+    would go below that height the last good target position is locked and
+    the final descent continues without the camera (the object leaves the
+    camera's view when the camera is offset from the magnet).
     """
 
     def __init__(self):
@@ -35,11 +46,18 @@ class ApproachNode(Node):
         self.declare_parameter('descend', True)
         self.declare_parameter('descend_step_m', 0.25)
         self.declare_parameter('align_tol_m', 0.15)
+        # Vertical tolerance before a descent step / READY is accepted.
+        self.declare_parameter('z_tol_m', 0.15)
         self.declare_parameter('align_time_s', 1.0)
         self.declare_parameter('max_jump_m', 0.75)
         self.declare_parameter('lost_timeout_s', 1.0)
         self.declare_parameter('min_hits', 3)
         self.declare_parameter('filter_alpha', 0.3)
+        # Magnet position from the flight controller, FRD [x fwd, y right,
+        # z down]. Zero = align the drone's centre (simulation).
+        self.declare_parameter('magnet_offset_body_m', [0.0, 0.0, 0.0])
+        # 0 = disabled. Body height at/below which the target is locked.
+        self.declare_parameter('blind_height_m', 0.0)
 
         p = self.get_parameter
         self.hover_height = float(p('hover_height_m').value)
@@ -47,11 +65,19 @@ class ApproachNode(Node):
         self.descend = bool(p('descend').value)
         self.step = float(p('descend_step_m').value)
         self.align_tol = float(p('align_tol_m').value)
+        self.z_tol = float(p('z_tol_m').value)
         self.align_time = float(p('align_time_s').value)
         self.max_jump = float(p('max_jump_m').value)
         self.lost_timeout = float(p('lost_timeout_s').value)
         self.min_hits = int(p('min_hits').value)
         self.alpha = float(p('filter_alpha').value)
+        self.magnet_offset = np.array(
+            p('magnet_offset_body_m').value, dtype=float
+        )
+        self.blind_height = float(p('blind_height_m').value)
+        self.needs_heading = bool(
+            np.linalg.norm(self.magnet_offset[:2]) > 1e-6
+        )
 
         if not 0.0 < self.alpha <= 1.0:
             raise ValueError('filter_alpha must be in (0, 1]')
@@ -83,6 +109,7 @@ class ApproachNode(Node):
         )
 
         self.position = None
+        self.heading = None
         self.enabled = False
         self.reset()
 
@@ -100,6 +127,8 @@ class ApproachNode(Node):
         self.z_cmd = -self.hover_height
         self.align_start = None
         self.ready = False
+        self.blind = False
+        self.locked_target = None
         self.goal = None
         self.status = 'SEARCHING'
 
@@ -113,6 +142,11 @@ class ApproachNode(Node):
             if np.all(np.isfinite(p)):
                 self.position = p
 
+        heading = float(getattr(msg, 'heading', float('nan')))
+        if (math.isfinite(heading)
+                and getattr(msg, 'heading_good_for_control', True)):
+            self.heading = heading
+
     def on_enable(self, msg):
         if msg.data and not self.enabled:
             self.reset()
@@ -123,7 +157,7 @@ class ApproachNode(Node):
         self.enabled = bool(msg.data)
 
     def on_target(self, msg):
-        if not self.enabled or self.ready:
+        if not self.enabled or self.ready or self.blind:
             return
 
         m = np.array([msg.point.x, msg.point.y, msg.point.z], dtype=float)
@@ -155,6 +189,12 @@ class ApproachNode(Node):
         self.hits += 1
 
     # -------------------------------------------------------------- logic
+    def magnet_offset_ned(self):
+        """Magnet offset from the body origin in the horizontal NED plane."""
+        c, sn = math.cos(self.heading), math.sin(self.heading)
+        mx, my = self.magnet_offset[0], self.magnet_offset[1]
+        return np.array([c * mx - sn * my, sn * mx + c * my])
+
     def tick(self):
         if not self.enabled or self.position is None:
             self.status = 'SEARCHING'
@@ -166,26 +206,45 @@ class ApproachNode(Node):
             self.publish()
             return
 
-        # Target lost: hold the last goal and wait for it to come back.
-        if (self.filtered is not None
-                and self.elapsed(self.last_target_time) > self.lost_timeout):
+        if self.needs_heading and self.heading is None:
             self.get_logger().warning(
-                'Target lost. Holding position.',
-                throttle_duration_sec=2.0
+                'Waiting for a valid heading.', throttle_duration_sec=2.0
             )
-            self.filtered = None
-            self.hits = 0
-            self.align_start = None
-
-        if self.filtered is None or self.hits < self.min_hits:
             self.status = 'SEARCHING'
             self.publish()
             return
 
-        target = self.filtered
-        err_xy = float(np.linalg.norm(self.position[:2] - target[:2]))
+        if self.blind:
+            # Final descent: use the position locked before the object left
+            # the camera's view.
+            target = self.locked_target
+        else:
+            # Target lost: hold the last goal and wait for it to come back.
+            if (self.filtered is not None
+                    and self.elapsed(self.last_target_time)
+                    > self.lost_timeout):
+                self.get_logger().warning(
+                    'Target lost. Holding position.',
+                    throttle_duration_sec=2.0
+                )
+                self.filtered = None
+                self.hits = 0
+                self.align_start = None
+
+            if self.filtered is None or self.hits < self.min_hits:
+                self.status = 'SEARCHING'
+                self.publish()
+                return
+
+            target = self.filtered
+
+        offset = (
+            self.magnet_offset_ned() if self.needs_heading else np.zeros(2)
+        )
+        magnet_xy = self.position[:2] + offset
+        err_xy = float(np.linalg.norm(magnet_xy - target[:2]))
         err_z = abs(float(self.position[2]) - self.z_cmd)
-        z_ok = err_z <= self.align_tol
+        z_ok = err_z <= self.z_tol
 
         if err_xy <= self.align_tol and z_ok:
             if self.align_start is None:
@@ -195,6 +254,17 @@ class ApproachNode(Node):
                 height = -self.z_cmd
                 if self.descend and height - self.min_height > 1e-3:
                     new_h = max(self.min_height, height - self.step)
+
+                    if (self.blind_height > 0.0 and not self.blind
+                            and new_h <= self.blind_height):
+                        self.blind = True
+                        self.locked_target = target.copy()
+                        self.get_logger().info(
+                            f'Target locked at N={target[0]:.2f}, '
+                            f'E={target[1]:.2f}: final descent without '
+                            f'camera.'
+                        )
+
                     self.z_cmd = -new_h
                     self.align_start = None
                     self.status = 'DESCENDING'
@@ -217,7 +287,12 @@ class ApproachNode(Node):
                 else 'ALIGNING'
             )
 
-        self.goal = np.array([target[0], target[1], self.z_cmd])
+        # Put the magnet (not the drone's centre) over the target.
+        self.goal = np.array([
+            target[0] - offset[0],
+            target[1] - offset[1],
+            self.z_cmd
+        ])
         self.publish()
 
     def publish(self):

@@ -6,7 +6,7 @@
   <description>Autonomous colour-based pick-and-drop drone using PX4, ROS 2 Humble and Gazebo.</description>
   <maintainer email="rahulsinghal1709@gmail.com">blacklight</maintainer>
   <license>MIT</license>
-
+ 
   <depend>rclpy</depend>
   <depend>px4_msgs</depend>
   <depend>std_msgs</depend>
@@ -15,19 +15,21 @@
   <depend>vision_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>tf2_geometry_msgs</depend>
-
+ 
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
-
+  <exec_depend>ament_index_python</exec_depend>
+ 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
   <test_depend>ament_pep257</test_depend>
   <test_depend>python3-pytest</test_depend>
-
+ 
   <export>
     <build_type>ament_python</build_type>
   </export>
 </package>
+ 
