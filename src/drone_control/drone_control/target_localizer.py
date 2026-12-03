@@ -7,6 +7,7 @@ from rclpy.qos import (QoSProfile, ReliabilityPolicy, DurabilityPolicy,
 from sensor_msgs.msg import CameraInfo
 from geometry_msgs.msg import PointStamped
 from vision_msgs.msg import Detection2DArray
+from drone_control.config_loader import CONFIG
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
 
 
@@ -22,11 +23,11 @@ def quat_to_matrix(w, x, y, z):
 class TargetLocalizer(Node):
     def __init__(self):
         super().__init__('target_localizer')
-        self.declare_parameter('cube_size_m', 0.1)
-        self.declare_parameter('cube_height_m', 0.1)
-        self.declare_parameter('cam_yaw_deg', 0.0)
-        self.declare_parameter('cam_tilt_deg', 0.0)
-        self.declare_parameter('max_pose_age_s', 0.5)
+        self.declare_parameter('cube_size_m', CONFIG.CUBE_SIZE_M)
+        self.declare_parameter('cube_height_m', CONFIG.CUBE_HEIGHT_M)
+        self.declare_parameter('cam_yaw_deg', CONFIG.CAMERA_YAW_DEG)
+        self.declare_parameter('cam_tilt_deg', CONFIG.CAMERA_TILT_DEG)
+        self.declare_parameter('max_pose_age_s', CONFIG.MAX_POSE_AGE_S)
 
         px4_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -37,12 +38,26 @@ class TargetLocalizer(Node):
         self.R_nb = None
         self.att_t = None
 
-        self.create_subscription(CameraInfo, '/camera/camera_info', self.on_info,
-                                 qos_profile_sensor_data)
-        self.create_subscription(VehicleLocalPosition, '/fmu/out/vehicle_local_position_v1',
-                                 self.on_pos, px4_qos)
-        self.create_subscription(VehicleAttitude, '/fmu/out/vehicle_attitude',
-                                 self.on_att, px4_qos)
+        self.create_subscription(
+            CameraInfo,
+            CONFIG.CAMERA_INFO_TOPIC,
+            self.on_info,
+            qos_profile_sensor_data
+        )
+
+        self.create_subscription(
+            VehicleLocalPosition,
+            CONFIG.PX4_LOCAL_POSITION_TOPIC,
+            self.on_pos,
+            px4_qos
+        )
+
+        self.create_subscription(
+            VehicleAttitude,
+            CONFIG.PX4_ATTITUDE_TOPIC,
+            self.on_att,
+            px4_qos
+        )
         self.create_subscription(Detection2DArray, '/vision/detections', self.on_det, 10)
         self.pub = self.create_publisher(PointStamped, '/target/position_ned', 10)
 

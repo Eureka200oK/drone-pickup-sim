@@ -9,3 +9,28 @@ __pycache__/
 *.db3
 *.mcap
 rosbag2_*/
+
+# colcon build output
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Logs and recordings
+*.ulg
+*.bag
+*.db3
+*.mcap
+
+# PX4 interface packages are separate repos: install them separately
+src/px4_msgs/
+src/px4_ros_com/
